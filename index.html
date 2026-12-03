@@ -34,7 +34,20 @@
   <script>
     'use strict';
     const frame = document.getElementById('deliveryFrame');
-    const key = new URLSearchParams(location.hash.slice(1)).get('access') || '';
+    // Store on the first-party custom domain, never on the Google iframe.
+    const STORAGE_KEY = 'deliveryHub.access.v1';
+    const validKey = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const explicit = hash.has('access');
+    let saved = '';
+    try { saved = localStorage.getItem(STORAGE_KEY) || ''; } catch (_) {}
+    let key = explicit ? hash.get('access') : saved;
+    if (!validKey(key)) key = '';
+    const handshakes = new Map();
+    function removeAccessHash() {
+      if (!new URLSearchParams(location.hash.slice(1)).has('access')) return;
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+    }
     function insideDeliveryFrame(source) {
       try {
         let w=source;
@@ -49,10 +62,33 @@
     window.addEventListener('message',event=>{
       if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin) && event.origin !== 'https://script.googleusercontent.com' && event.origin !== 'https://script.google.com') return;
       const data=event.data;
-      if (!data || data.type!=='DMS_ACCESS_REQUEST' || typeof data.nonce!=='string' || !/^[a-f0-9]{32}$/.test(data.nonce) || !insideDeliveryFrame(event.source))return;
-      event.source.postMessage({type:'DMS_ACCESS_RESPONSE',nonce:data.nonce,key:/^[a-f0-9]{64}$/.test(key)?key:''},event.origin);
+      if (!data || typeof data.nonce!=='string' || !/^[a-f0-9]{32}$/.test(data.nonce) || !insideDeliveryFrame(event.source))return;
+      if (data.type === 'DMS_ACCESS_REQUEST') {
+        handshakes.set(event.source, {nonce:data.nonce, key, origin:event.origin});
+        event.source.postMessage({type:'DMS_ACCESS_RESPONSE',nonce:data.nonce,key},event.origin);
+        return;
+      }
+      const pending=handshakes.get(event.source);
+      if (data.type!=='DMS_ACCESS_STATUS' || !pending || pending.nonce!==data.nonce || pending.key!==key || pending.origin!==event.origin || !validKey(key)) return;
+      if (data.status==='verified') {
+        // Save only after Apps Script has validated the access and returned a valid state.
+        try {
+          localStorage.setItem(STORAGE_KEY,key);
+          if (localStorage.getItem(STORAGE_KEY)===key) removeAccessHash();
+        } catch (_) { /* Keep the original private URL if browser storage is blocked. */ }
+      } else if (data.status==='denied' || data.status==='forget') {
+        try {
+          if (localStorage.getItem(STORAGE_KEY)===key) localStorage.removeItem(STORAGE_KEY);
+        } catch (_) {}
+        key=''; handshakes.clear(); removeAccessHash();
+        if (data.status==='forget') location.reload();
+      }
     });
     window.addEventListener('hashchange',()=>location.reload());
+    // If access was explicitly forgotten or changed in another tab, reload this tab.
+    window.addEventListener('storage',event=>{
+      if ((event.key===STORAGE_KEY || event.key===null) && validKey(key) && event.newValue!==key) location.reload();
+    });
     frame.src=frame.dataset.src;
   </script>
 </body>
