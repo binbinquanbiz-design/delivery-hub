@@ -25,10 +25,35 @@
 </head>
 <body>
   <iframe
+    id="deliveryFrame"
     title="Delivery Hub | LOTTE MART"
-    src="https://script.google.com/macros/s/AKfycby2-Lj11AT0zmoYy3l7PXJk58urGVgbXl8R2lAd56l9uUgP7wI45BiQBAf3ZjaqJ5YK/exec"
+    data-src="https://script.google.com/macros/s/AKfycby2-Lj11AT0zmoYy3l7PXJk58urGVgbXl8R2lAd56l9uUgP7wI45BiQBAf3ZjaqJ5YK/exec"
     allow="camera; clipboard-write"
-    referrerpolicy="strict-origin-when-cross-origin">
+    referrerpolicy="no-referrer">
   </iframe>
+  <script>
+    'use strict';
+    const frame = document.getElementById('deliveryFrame');
+    const key = new URLSearchParams(location.hash.slice(1)).get('access') || '';
+    function insideDeliveryFrame(source) {
+      try {
+        let w=source;
+        for(let i=0;w && i<8;i++) {
+          if(w===frame.contentWindow)return true;
+          if(w===window || w.parent===w)return false;
+          w=w.parent;
+        }
+      } catch (_) {}
+      return false;
+    }
+    window.addEventListener('message',event=>{
+      if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(event.origin) && event.origin !== 'https://script.googleusercontent.com' && event.origin !== 'https://script.google.com') return;
+      const data=event.data;
+      if (!data || data.type!=='DMS_ACCESS_REQUEST' || typeof data.nonce!=='string' || !/^[a-f0-9]{32}$/.test(data.nonce) || !insideDeliveryFrame(event.source))return;
+      event.source.postMessage({type:'DMS_ACCESS_RESPONSE',nonce:data.nonce,key:/^[a-f0-9]{64}$/.test(key)?key:''},event.origin);
+    });
+    window.addEventListener('hashchange',()=>location.reload());
+    frame.src=frame.dataset.src;
+  </script>
 </body>
 </html>
